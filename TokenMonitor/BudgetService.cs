@@ -40,7 +40,7 @@ public sealed class BudgetInfo
 
 public interface IBudgetProvider
 {
-    Uri Endpoint { get; }
+    Uri? Endpoint { get; }
 
     Task<BudgetInfo> GetAsync(CancellationToken token = default);
 }
@@ -63,6 +63,9 @@ public sealed class BudgetService
 
     public string? ResolveApiKey() => new LiteLlmBudgetProvider(settings).ResolveApiKey();
 
+    public Task<BudgetInfo> GetLiteLlmAsync(CancellationToken token = default) =>
+        new LiteLlmBudgetProvider(settings).GetAsync(token);
+
     public async Task<BudgetInfo> GetAsync(CancellationToken token = default)
     {
         if (settings.BudgetSource == BudgetSource.Auto)
@@ -73,7 +76,7 @@ public sealed class BudgetService
                 var openCodeResult = await FetchAsync(openCode, token);
                 if (openCodeResult.Error is null) return openCodeResult;
 
-                var liteLlmResult = await FetchAsync(new LiteLlmBudgetProvider(settings), token);
+                var liteLlmResult = await GetLiteLlmAsync(token);
                 if (liteLlmResult.Error is null) return liteLlmResult;
 
                 return new BudgetInfo
@@ -84,14 +87,16 @@ public sealed class BudgetService
             }
         }
 
-        return await FetchAsync(CreateProvider(), token);
+        return settings.BudgetSource == BudgetSource.ExternalAPI
+            ? await FetchAsync(CreateProvider(), token)
+            : await GetLiteLlmAsync(token);
     }
 
     static async Task<BudgetInfo> FetchAsync(IBudgetProvider provider, CancellationToken token)
     {
         var endpoint = provider.Endpoint;
 
-        if (!GlobalRouteHttpClient.CanAccess(endpoint))
+        if (endpoint is not null && !GlobalRouteHttpClient.CanAccess(endpoint))
         {
             return new BudgetInfo
             {
@@ -133,7 +138,6 @@ public sealed class BudgetService
 public sealed class LiteLlmBudgetProvider : IBudgetProvider
 {
     static readonly HttpClient Http = GlobalRouteHttpClient.CreateClient(TimeSpan.FromSeconds(10));
-    static readonly Regex ApiKeyRegex = new("\"apiKey\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
     static readonly Regex EnvReferenceRegex = new(@"^\{env:(?<name>[^}]+)\}$", RegexOptions.Compiled);
     static readonly string[] ApiKeyEnvironmentVariables = { "MYDOMAIN_API_KEY", "LITELLM_API_KEY" };
 
@@ -141,21 +145,20 @@ public sealed class LiteLlmBudgetProvider : IBudgetProvider
 
     public LiteLlmBudgetProvider(AppSettings settings) => this.settings = settings;
 
-    public Uri Endpoint => new(BudgetService.KeyInfoUrl(settings.LiteLLMBaseUrl));
+    public Uri? Endpoint => ResolveConfig().Endpoint;
 
     public async Task<BudgetInfo> GetAsync(CancellationToken token = default)
     {
-        var endpoint = Endpoint;
+        var (endpoint, configKey) = ResolveConfig();
+        if (endpoint is null)
+            return Fail("в конфиге OpenCode не найден корректный baseURL для LiteLLM");
+        if (!GlobalRouteHttpClient.CanAccess(endpoint))
+            return Fail("внешний доступ запрещён (OnlyByProxy без прокси)", endpoint);
 
-        var apiKey = ResolveApiKey();
+        var apiKey = ResolveApiKey(configKey);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return new BudgetInfo
-            {
-                Error = $"не найден API-ключ: {settings.OpenCode.ConfigPath}",
-                SourceUrl = endpoint.ToString(),
-                Provider = "LiteLLM",
-            };
+            return Fail("не найден API-ключ", endpoint);
         }
 
         try
@@ -164,28 +167,15 @@ public sealed class LiteLlmBudgetProvider : IBudgetProvider
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
             using var response = await Http.SendAsync(request, token);
-            var body = await response.Content.ReadAsStringAsync(token);
-
             if (!response.IsSuccessStatusCode)
-            {
-                return new BudgetInfo
-                {
-                    Error = $"LiteLLM ответил {(int)response.StatusCode}",
-                    SourceUrl = endpoint.ToString(),
-                    Provider = "LiteLLM",
-                };
-            }
+                return Fail($"HTTP {(int)response.StatusCode}", endpoint);
 
+            var body = await response.Content.ReadAsStringAsync(token);
             using var document = JsonDocument.Parse(body);
-            if (!document.RootElement.TryGetProperty("info", out var info))
-            {
-                return new BudgetInfo
-                {
-                    Error = "LiteLLM вернул неожиданный ответ",
-                    SourceUrl = endpoint.ToString(),
-                    Provider = "LiteLLM",
-                };
-            }
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("info", out var info)
+                || info.ValueKind != JsonValueKind.Object)
+                return Fail("неожиданный ответ", endpoint);
 
             double? Number(string name)
             {
@@ -207,10 +197,12 @@ public sealed class LiteLlmBudgetProvider : IBudgetProvider
             {
                 reset = parsedReset.ToLocalTime().DateTime;
             }
+            if (Number("spend") is not { } spend || !double.IsFinite(spend))
+                return Fail("в ответе нет корректного значения расхода", endpoint);
 
             return new BudgetInfo
             {
-                Spend = Number("spend"),
+                Spend = spend,
                 MaxBudget = Number("max_budget"),
                 ResetAt = reset,
                 Alias = Text("key_alias"),
@@ -218,18 +210,38 @@ public sealed class LiteLlmBudgetProvider : IBudgetProvider
                 Provider = "LiteLLM",
             };
         }
-        catch (Exception error)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            return new BudgetInfo
-            {
-                Error = error.Message,
-                SourceUrl = endpoint.ToString(),
-                Provider = "LiteLLM",
-            };
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return Fail("время ожидания ответа истекло", endpoint);
+        }
+        catch (HttpRequestException)
+        {
+            return Fail("не удалось подключиться", endpoint);
+        }
+        catch (JsonException)
+        {
+            return Fail("некорректный JSON в ответе", endpoint);
+        }
+        catch (Exception error) when (error is IOException or FormatException or InvalidOperationException)
+        {
+            return Fail("не удалось обработать запрос бюджета", endpoint);
         }
     }
 
-    public string? ResolveApiKey()
+    static BudgetInfo Fail(string message, Uri? endpoint = null) => new()
+    {
+        Error = endpoint is null ? $"LiteLLM: {message}" : $"LiteLLM ({endpoint.AbsoluteUri}): {message}",
+        SourceUrl = endpoint?.AbsoluteUri,
+        Provider = "LiteLLM",
+    };
+
+    public string? ResolveApiKey() => ResolveApiKey(ResolveConfig().Key);
+
+    string? ResolveApiKey(string? configKey)
     {
         var configured = Expand(settings.LiteLLMApiKey);
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
@@ -240,84 +252,64 @@ public sealed class LiteLlmBudgetProvider : IBudgetProvider
             if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
         }
 
-        return ResolveApiKeyFromConfig();
+        return Expand(configKey);
     }
 
-    string? ResolveApiKeyFromConfig()
+    (Uri? Endpoint, string? Key) ResolveConfig()
     {
-        var path = settings.OpenCode.ConfigPath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        var configured = string.Equals(settings.LiteLLMBaseUrl?.Trim().TrimEnd('/'),
+            AppSettings.DefaultLiteLLMBaseUrl, StringComparison.OrdinalIgnoreCase)
+            ? null : ParseEndpoint(settings.LiteLLMBaseUrl);
+        (Uri? Endpoint, string? Key) candidate = default;
 
-        string text;
         try
         {
-            text = File.ReadAllText(path);
-        }
-        catch
-        {
-            return null;
-        }
-
-        var fromJson = ResolveApiKeyFromJson(text);
-        if (!string.IsNullOrWhiteSpace(fromJson)) return Expand(fromJson);
-
-        var match = ApiKeyRegex.Match(text);
-        return match.Success ? Expand(match.Groups[1].Value) : null;
-    }
-
-    string? ResolveApiKeyFromJson(string text)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(text, new JsonDocumentOptions
+            using var document = JsonDocument.Parse(File.ReadAllText(settings.OpenCode.ConfigPath), new JsonDocumentOptions
             {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
             });
 
-            if (!document.RootElement.TryGetProperty("provider", out var providers)
-                || providers.ValueKind != JsonValueKind.Object)
+            foreach (var section in new[] { ("providers", "settings"), ("provider", "options") })
             {
-                return null;
-            }
-
-            var host = Endpoint.Host;
-            string? fallback = null;
-
-            foreach (var provider in providers.EnumerateObject())
-            {
-                if (provider.Value.ValueKind != JsonValueKind.Object) continue;
-
-                if (!provider.Value.TryGetProperty("options", out var options) || options.ValueKind != JsonValueKind.Object)
+                if (document.RootElement.ValueKind != JsonValueKind.Object
+                    || !document.RootElement.TryGetProperty(section.Item1, out var providers)
+                    || providers.ValueKind != JsonValueKind.Object) continue;
+                foreach (var provider in providers.EnumerateObject())
                 {
-                    continue;
-                }
-
-                if (!options.TryGetProperty("apiKey", out var keyElement) || keyElement.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                var key = keyElement.GetString();
-                if (string.IsNullOrWhiteSpace(key)) continue;
-
-                fallback ??= key;
-
-                if (options.TryGetProperty("baseURL", out var baseElement)
-                    && baseElement.ValueKind == JsonValueKind.String
-                    && Uri.TryCreate(baseElement.GetString(), UriKind.Absolute, out var uri)
-                    && string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase))
-                {
-                    return key;
+                    if (provider.Value.ValueKind != JsonValueKind.Object
+                        || !provider.Value.TryGetProperty(section.Item2, out var options)
+                        || options.ValueKind != JsonValueKind.Object) continue;
+                    var endpoint = ParseEndpoint(Expand(Text(options, "baseURL")));
+                    if (endpoint is null) continue;
+                    var key = Text(options, "apiKey");
+                    if (provider.Name.Equals("litellm", StringComparison.OrdinalIgnoreCase))
+                        return (endpoint, key);
+                    if (endpoint.Equals(configured)
+                        || endpoint.AbsolutePath.Split('/').Contains("litellm", StringComparer.OrdinalIgnoreCase)
+                        || (Text(provider.Value, "name")?.Contains("LiteLLM", StringComparison.OrdinalIgnoreCase) ?? false))
+                        candidate = candidate.Endpoint is null ? (endpoint, key) : candidate;
                 }
             }
-
-            return fallback;
         }
-        catch (JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            return null;
         }
+
+        return candidate.Endpoint is null ? (configured, null) : candidate;
+    }
+
+    static string? Text(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    static Uri? ParseEndpoint(string? baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl?.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https") || string.IsNullOrEmpty(uri.Host)
+            || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            return null;
+
+        return new Uri(BudgetService.KeyInfoUrl(uri.AbsoluteUri));
     }
 
     static string? Expand(string? value)

@@ -310,7 +310,22 @@ opencode подключает её автоматически из катало�
 
 ## Бюджет и настройки
 
-Источник бюджета задаётся полем `BudgetSource`:
+Для источника **OpenCode** в шапке есть переключатель **OpenCode / ChatGPT / LiteLLM**.
+Выберите **LiteLLM**, чтобы запросить его бюджет напрямую, даже когда OpenCode Go доступен.
+Для входа **Sign in with ChatGPT** (`chatgpt-token-sharing`) OpenAI не предоставляет
+API чтения лимитов. В режиме **ChatGPT** нажмите **считать лимиты**, войдите на сайт
+в отдельном окне (требуется Microsoft Edge WebView2 Runtime), откройте обзор
+на странице «Использование» (Usage) и нажмите **Считать лимиты**. Поддерживаются
+русская и английская версии страницы. Шапка покажет остаток и время снимка;
+использованный процент и примерное время сброса доступны в подсказке.
+Снимок хранится до закрытия TokenMonitor и обновляется повторным считыванием страницы.
+При активном входе через **Codex browser (legacy)** или **Codex device code (legacy)**
+TokenMonitor показывает процент использования и время сброса доступных окон подписки.
+Он читает OAuth-данные из локальной базы OpenCode и не обновляет токен.
+Для Codex используется внутренний API `/backend-api/wham/usage`, который может измениться.
+Выбор запоминается в `OpenCodeBudgetView` файла настроек.
+
+В режиме **OpenCode** источник бюджета задаётся полем `BudgetSource`:
 
 - `0` (`Auto`, по умолчанию) — сначала внешний API провайдера (сейчас OpenCode), при ошибке — LiteLLM;
 - `1` (`LiteLLM`) — только LiteLLM;
@@ -318,17 +333,18 @@ opencode подключает её автоматически из катало�
 
 ### LiteLLM
 
-Цифры в верхней полосе берутся из LiteLLM: `GET <LiteLLMBaseUrl>/key/info`
-(заголовок `Authorization: Bearer <ключ>`). Если в `LiteLLMBaseUrl` указан `/v1`, суффикс
-отбрасывается автоматически. Ответ содержит `spend`, `max_budget`, `budget_reset_at`;
+Цифры в верхней полосе берутся из LiteLLM: `GET <baseURL>/key/info`
+(заголовок `Authorization: Bearer <ключ>`). TokenMonitor ищет `baseURL` записи LiteLLM
+в конфиге OpenCode (`OpenCode.ConfigPath`). Если записи нет, используется явно заданный
+`LiteLLMBaseUrl` из настроек TokenMonitor. Конечный `/v1` убирается; остальной путь сохраняется.
+Ответ содержит `spend`, `max_budget`, `budget_reset_at`;
 при лимите в сутки (`budget_duration: 1d`) остаток обнуляется в 00:00 UTC.
 
 Ключ берётся по порядку:
 
 1. поле `LiteLLMApiKey` в конфиге приложения;
 2. переменные окружения `MYDOMAIN_API_KEY`, `LITELLM_API_KEY`;
-3. поле `"apiKey"` провайдера из `OpenCode.ConfigPath`, у которого host в `baseURL` совпадает
-   с host из `LiteLLMBaseUrl` (если совпадения нет — первый найденный ключ).
+3. поле `"apiKey"` из найденной записи LiteLLM в конфиге OpenCode.
 
 ### Внешний API провайдера (OpenCode)
 
@@ -449,9 +465,12 @@ TokenMonitor не обновляет OAuth-токен: если он истёк,
 - `LocalProxyServerEnabled` — запускать локальный прокси TokenMonitor.
 - `ProxySettings.ListenUrl` — адрес локального прокси; `UpstreamUrl` — внешний прокси для него
   (пусто = напрямую).
-- `ProxySettings.Enabled` / `Url` — общий внешний прокси для запросов самого TokenMonitor;
-  `BypassList` — домены, которые не должны идти через него. Добавьте туда локальный домен LiteLLM,
-  чтобы запрос бюджета не уходил через прокси.
+- `ProxySettings.Enabled` / `Url` — общий внешний прокси для запросов самого TokenMonitor.
+  При включённом прокси внешние запросы идут через него без прямого резерва, а GeoIP не опрашивается.
+  Локальные адреса, включая `.loc` и `.local`, доступны напрямую; прямые запросы не следуют
+  перенаправлениям. `BypassList` применяется в локальном прокси TokenMonitor.
+  Встроенный браузер ChatGPT использует тот же внешний прокси; для браузера SOCKS5 с паролем
+  не поддерживается, вместо него нужен HTTP(S)-прокси.
 
 Старый плоский `settings.json` (`LitellmBaseUrl`, `ApiKey`, `ConfigOpenCode`, `DevinApiKey` и т.д.) подхватывается при загрузке; `OpenCodeApiKey` / `OpenCodeOrgId` переносятся в `OpenCode.ApiKey` / `OpenCode.OrgId`.
 

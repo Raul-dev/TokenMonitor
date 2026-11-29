@@ -94,6 +94,14 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0">
+                    <ComboBox x:Name="BudgetViewComboBox" Width="130" Height="24" HorizontalAlignment="Center"
+                              FontSize="11" Margin="0,0,0,2" SelectedIndex="0"
+                              SelectionChanged="BudgetViewComboBox_SelectionChanged"
+                              ToolTip="Источник бюджета для OpenCode">
+                        <ComboBoxItem Content="OpenCode" />
+                        <ComboBoxItem Content="ChatGPT" />
+                        <ComboBoxItem Content="LiteLLM" />
+                    </ComboBox>
                     <TextBlock x:Name="BudgetText" FontSize="24" FontWeight="SemiBold" Foreground="#111827"
                                HorizontalAlignment="Center" Text="—" MaxWidth="240" TextTrimming="CharacterEllipsis"
                                ToolTipService.InitialShowDelay="300" ToolTipService.ShowDuration="60000" />
@@ -102,9 +110,12 @@
                                    MaxWidth="300" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                    ToolTipService.InitialShowDelay="300" ToolTipService.ShowDuration="60000" />
                         <TextBlock FontSize="11" Foreground="#C3C7CD" Text="  ·  " />
-                        <TextBlock FontSize="11">
-                            <Hyperlink x:Name="ConfigLink" Click="ConfigLink_Click" Foreground="#2563EB">конфиг</Hyperlink>
-                        </TextBlock>
+                         <TextBlock FontSize="11">
+                             <Hyperlink x:Name="ConfigLink" Click="ConfigLink_Click" Foreground="#2563EB">конфиг</Hyperlink>
+                         </TextBlock>
+                         <TextBlock x:Name="ChatGptUsageLinkText" FontSize="11" Margin="8,0,0,0" Visibility="Collapsed">
+                             <Hyperlink Click="ChatGptUsageLink_Click" Foreground="#2563EB">считать лимиты</Hyperlink>
+                         </TextBlock>
                     </StackPanel>
                 </StackPanel>
 

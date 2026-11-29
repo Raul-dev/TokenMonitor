@@ -1,7 +1,6 @@
 using System;
 using System.Net;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Serilog;
 using TokenMonitor.Proxy;
@@ -16,17 +15,8 @@ namespace TokenMonitor
 
         public static async Task InitializeAsync()
         {
-
-            // 1. Настраиваем хендлер: отключаем прокси (чтобы исключить системные сбои) 
-            // и принудительно выставляем IPv4, если виртуальный адаптер чудит
-            var handler = new HttpClientHandler
-            {
-                UseProxy = false,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
-
-            using var geoClient = new HttpClient(handler);
-            geoClient.Timeout = TimeSpan.FromSeconds(5);
+            if (ProxySettings.Enabled) return;
+            using var geoClient = CreateClient(TimeSpan.FromSeconds(5));
 
             // 2. Ставим стандартный User-Agent обычного браузера (Chrome)
             geoClient.DefaultRequestHeaders.Clear();
@@ -45,11 +35,20 @@ namespace TokenMonitor
             }
             catch (Exception ex)
             {
-                Log.Warning("[GeoIP] Не удалось определить гео-положение: {Message}", ex.Message);
+                Log.Warning("[GeoIP] Не удалось определить гео-положение: {ErrorType}", ex.GetType().Name);
             }
         }
 
-        public static bool CanMakeExternalRequests() => !OnlyByProxy || ProxySettings.HasProxy;
+        public static bool CanMakeExternalRequests() =>
+            ProxySettings.Enabled ? ProxyAddress is not null : !OnlyByProxy;
+
+        public static Uri? ProxyAddress => GetProxyAddress(ProxySettings);
+
+        static Uri? GetProxyAddress(ProxySettings settings) =>
+            settings.Enabled && settings.Port > 0 && !string.IsNullOrWhiteSpace(settings.Host)
+                && settings.Scheme is "http" or "https" or "socks5"
+                    ? new UriBuilder(settings.Scheme, settings.Host, settings.Port).Uri
+                    : null;
 
         public static bool RequiresExternalAccess(Uri uri) => !IsInternalUri(uri);
 
@@ -65,11 +64,6 @@ namespace TokenMonitor
             if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                 || host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
                 || host.Equals("::1", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (ProxySettings.ShouldBypass(host))
             {
                 return true;
             }
@@ -104,25 +98,59 @@ namespace TokenMonitor
             return false;
         }
 
-        public static HttpClient CreateClient(TimeSpan timeout)
-        {
-            var handler = new SocketsHttpHandler
-            {
-                AutomaticDecompression = DecompressionMethods.All,
-                ConnectTimeout = TimeSpan.FromSeconds(5),
-            };
+        public static HttpClient CreateClient(TimeSpan timeout) =>
+            new(new RouteHandler(ProxySettings)) { Timeout = timeout };
 
-            var httpProxy = ProxySettings.HttpProxy;
-            if (httpProxy is not null)
+        sealed class RouteHandler : HttpMessageHandler
+        {
+            readonly HttpMessageInvoker direct;
+            readonly HttpMessageInvoker? viaProxy;
+            readonly bool proxyRequired;
+
+            public RouteHandler(ProxySettings settings)
             {
-                handler.Proxy = httpProxy;
-                handler.UseProxy = true;
+                proxyRequired = settings.Enabled;
+                direct = new HttpMessageInvoker(new SocketsHttpHandler
+                {
+                    AutomaticDecompression = DecompressionMethods.All,
+                    ConnectTimeout = TimeSpan.FromSeconds(5),
+                    UseProxy = !proxyRequired,
+                    AllowAutoRedirect = !proxyRequired,
+                });
+
+                if (GetProxyAddress(settings) is { } address)
+                {
+                    viaProxy = new HttpMessageInvoker(new SocketsHttpHandler
+                    {
+                        AutomaticDecompression = DecompressionMethods.All,
+                        ConnectTimeout = TimeSpan.FromSeconds(5),
+                        Proxy = new WebProxy(address) { Credentials = settings.Credentials },
+                    });
+                }
             }
 
-            return new HttpClient(handler)
+            protected override Task<HttpResponseMessage> SendAsync(
+                HttpRequestMessage request, CancellationToken cancellationToken)
             {
-                Timeout = timeout,
-            };
+                if (request.RequestUri is { } uri && RequiresExternalAccess(uri))
+                {
+                    if (viaProxy is not null) return viaProxy.SendAsync(request, cancellationToken);
+                    if (proxyRequired || OnlyByProxy)
+                        throw new HttpRequestException("Внешний доступ запрещён: нет рабочего прокси.");
+                }
+
+                return direct.SendAsync(request, cancellationToken);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    direct.Dispose();
+                    viaProxy?.Dispose();
+                }
+                base.Dispose(disposing);
+            }
         }
     }
 }

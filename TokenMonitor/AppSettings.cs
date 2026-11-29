@@ -23,6 +23,13 @@ public enum BudgetSource
     ExternalAPI,
 }
 
+public enum OpenCodeBudgetView
+{
+    OpenCode,
+    ChatGPT,
+    LiteLLM,
+}
+
 public sealed class ProviderConfig
 {
     public string Name { get; set; } = string.Empty;
@@ -71,6 +78,7 @@ public sealed class AppSettings
     public string LiteLLMBaseUrl { get; set; } = DefaultLiteLLMBaseUrl;
     public string LiteLLMApiKey { get; set; } = string.Empty;
     public BudgetSource BudgetSource { get; set; } = BudgetSource.Auto;
+    public OpenCodeBudgetView OpenCodeBudgetView { get; set; } = OpenCodeBudgetView.OpenCode;
     public int BudgetRefreshSeconds { get; set; } = 60;
     public bool AlertWindowEnabled { get; set; } = true;
     public int AlertWindowHours { get; set; } = DefaultAlertWindowHours;
@@ -227,6 +235,7 @@ public static class SettingsStore
     {
         if (string.IsNullOrWhiteSpace(settings.LiteLLMBaseUrl)) settings.LiteLLMBaseUrl = AppSettings.DefaultLiteLLMBaseUrl;
         if (!Enum.IsDefined(settings.BudgetSource)) settings.BudgetSource = BudgetSource.Auto;
+        if (!Enum.IsDefined(settings.OpenCodeBudgetView)) settings.OpenCodeBudgetView = OpenCodeBudgetView.OpenCode;
         if (settings.BudgetRefreshSeconds < 10) settings.BudgetRefreshSeconds = 10;
         if (settings.AlertWindowHours is < 1 or > 24 * 365) settings.AlertWindowHours = AppSettings.DefaultAlertWindowHours;
 
@@ -238,10 +247,7 @@ public static class SettingsStore
             settings.ProxySettings.ListenUrl = settings.ProxySettings.ListenUrl.Trim();
         settings.ProxySettings.UpstreamUrl = (settings.ProxySettings.UpstreamUrl ?? string.Empty).Trim();
 
-        if (settings.ProxySettings.Enabled && !settings.ProxySettings.TryInitialize())
-        {
-            settings.ProxySettings.Enabled = false;
-        }
+        if (settings.ProxySettings.Enabled) settings.ProxySettings.TryInitialize();
 
         settings.OpenCode = EnsureProvider(settings.OpenCode, "OpenCode", DefaultOpencodeConfigPath);
         settings.Cursor = EnsureProvider(settings.Cursor, "Cursor", DefaultCursorConfigPath);

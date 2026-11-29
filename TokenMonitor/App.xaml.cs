@@ -44,7 +44,6 @@ public partial class App : Application
         }
 
         Log.Information("TokenMonitor запущен. Каталог логов: {LogDirectory}", Logging.LogDirectory);
-        _ = Task.Run(() => GlobalRouteHttpClient.InitializeAsync());
         MainWindow = new MainWindow();
         MainWindow.Show();
     }

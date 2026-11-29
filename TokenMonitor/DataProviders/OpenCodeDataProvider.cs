@@ -13,6 +13,7 @@ public sealed class OpenCodeDataProvider : IDataProvider
 
     BudgetUiModel? cachedBudget;
     DateTime lastBudgetFetch = DateTime.MinValue;
+    OpenCodeBudgetView cachedView;
 
     public OpenCodeDataProvider(AppSettings settings)
     {
@@ -60,18 +61,26 @@ public sealed class OpenCodeDataProvider : IDataProvider
     {
         if (!force
             && cachedBudget is not null
+            && cachedView == settings.OpenCodeBudgetView
             && (DateTime.UtcNow - lastBudgetFetch).TotalSeconds < settings.BudgetRefreshSeconds)
         {
             return cachedBudget;
         }
 
         lastBudgetFetch = DateTime.UtcNow;
-        var budget = await budgetService.GetAsync(token);
-        cachedBudget = MapBudget(budget);
+        var view = settings.OpenCodeBudgetView;
+        var budget = await (view switch
+        {
+            OpenCodeBudgetView.ChatGPT => new ChatGptBudgetProvider().GetAsync(token),
+            OpenCodeBudgetView.LiteLLM => budgetService.GetLiteLlmAsync(token),
+            _ => budgetService.GetAsync(token),
+        });
+        cachedView = view;
+        cachedBudget = MapBudget(budget, view);
         return cachedBudget;
     }
 
-    BudgetUiModel MapBudget(BudgetInfo budget)
+    BudgetUiModel MapBudget(BudgetInfo budget, OpenCodeBudgetView view)
     {
         if (budget.Error is not null || (budget.Display == BudgetDisplay.Money && budget.Spend is null))
         {
@@ -93,14 +102,19 @@ public sealed class OpenCodeDataProvider : IDataProvider
         if (budget.Display == BudgetDisplay.Percent)
         {
             var percent = budget.Percent ?? 0;
-            text = $"{percent:0.0}%";
+            var meterDetails = budget.Meters.Select(meter => $"{meter.Label} {meter.Percent:0.0}%");
+            var showAllMeters = view == OpenCodeBudgetView.ChatGPT && budget.Meters.Count > 0;
+            text = showAllMeters
+                ? string.Join(" · ", meterDetails)
+                : $"{percent:0.0}%";
 
             if (budget.Plan is { } plan && !string.IsNullOrWhiteSpace(plan)) details.Add(plan);
-            details.AddRange(budget.Meters.Select(meter => $"{meter.Label} {meter.Percent:0.0}%"));
+            if (!showAllMeters) details.AddRange(meterDetails);
             if (budget.Meters.Count == 0 && budget.ResetAt is { } reset)
                 details.Add($"сброс {reset:dd.MM HH:mm}");
 
-            tooltipLines.Add($"использовано {percent:0.0}%");
+            if (!showAllMeters)
+                tooltipLines.Add($"использовано {percent:0.0}%");
             AppendMeterTooltip(tooltipLines, budget.Meters);
             if (budget.Meters.Count == 0 && budget.ResetAt is { } tooltipReset)
                 tooltipLines.Add($"сброс лимита: {tooltipReset:dd.MM.yyyy HH:mm}");

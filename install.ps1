@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Установка плагинов TokenMonitor: opencode, DeepSeek Harness или оба сразу.
 

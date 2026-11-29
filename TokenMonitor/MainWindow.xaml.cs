@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     bool sourceReady;
     bool suppressSourceChange;
     DataSource currentSource = DataSource.OpenCode;
+    BudgetUiModel? chatGptPageBudget;
 
     string? proxyClientsHint;
     DateTime proxyClientsChecked = DateTime.MinValue;
@@ -137,6 +138,7 @@ public partial class MainWindow : Window
         if (settings == null)
             return;
 
+        _ = GlobalRouteHttpClient.InitializeAsync();
         currentSource = settings.LastSource;
         dataProviders = DataProviderFactory.Create(settings);
         SettingsStore.EnsureExists(settings);
@@ -165,6 +167,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             UpdateComboBoxSelection();
+            BudgetViewComboBox.SelectedIndex = (int)settings.OpenCodeBudgetView;
             ApplySourceChrome();
             sourceReady = true;
             StartLocalProxy();
@@ -446,7 +449,7 @@ public partial class MainWindow : Window
             UpdateAlerts(loaded);
             ApplyStatus(loaded, result);
             ApplyTreeHint(provider, result);
-            ApplyBudget(await provider.GetBudgetAsync(force));
+            await RefreshBudgetAsync(provider, force);
         }
         catch (Exception error)
         {
@@ -489,6 +492,21 @@ public partial class MainWindow : Window
         BudgetDetail.Text = Compact(model.Detail ?? string.Empty, BudgetDetailChars);
         SetTooltip(BudgetDetail, string.IsNullOrWhiteSpace(model.Tooltip) ? model.Detail : model.Tooltip);
         SetTooltip(BudgetText, model.Tooltip);
+    }
+
+    async Task RefreshBudgetAsync(IDataProvider provider, bool force)
+    {
+        var view = settings.OpenCodeBudgetView;
+        var isChatGpt = provider.Source == DataSource.OpenCode && view == OpenCodeBudgetView.ChatGPT;
+        var budget = isChatGpt && chatGptPageBudget is { } pageBudget
+            ? pageBudget
+            : await provider.GetBudgetAsync(force);
+
+        if (currentSource != provider.Source
+            || (provider.Source == DataSource.OpenCode && settings.OpenCodeBudgetView != view))
+            return;
+
+        ApplyBudget(isChatGpt ? chatGptPageBudget ?? budget : budget);
     }
 
     void RebuildTree(DataSnapshot loaded)
@@ -791,7 +809,9 @@ public partial class MainWindow : Window
     {
         SettingsStore.EnsureExists(settings);
 
-        var configPath = CurrentProvider.Config.ConfigPath;
+        // Ссылка рядом с бюджетом относится к источнику бюджета, а не к
+        // выбранному источнику истории/сессий.
+        var configPath = settings.OpenCode.ConfigPath;
 
         try
         {
@@ -801,6 +821,15 @@ public partial class MainWindow : Window
         {
             SetStatusText(StatusText, $"не удалось открыть конфиг: {error.Message}");
         }
+    }
+
+    void ChatGptUsageLink_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new ChatGptUsageWindow { Owner = this };
+        if (window.ShowDialog() != true || window.Budget is not { } budget) return;
+
+        chatGptPageBudget = budget;
+        ApplyBudget(budget);
     }
 
     void SourceConfigLink_Click(object sender, RoutedEventArgs e)
@@ -997,6 +1026,17 @@ public partial class MainWindow : Window
         await RefreshAsync(force: true);
     }
 
+    async void BudgetViewComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!sourceReady || currentSource != DataSource.OpenCode || BudgetViewComboBox.SelectedIndex < 0) return;
+        var view = (OpenCodeBudgetView)BudgetViewComboBox.SelectedIndex;
+        if (settings.OpenCodeBudgetView == view) return;
+        settings.OpenCodeBudgetView = view;
+        UpdateChatGptUsageLink();
+        SettingsStore.TrySave(settings);
+        await RefreshBudgetAsync(CurrentProvider, force: true);
+    }
+
     void UpdateComboBoxSelection()
     {
         var selected = Providers.Values.FirstOrDefault(p => p.Source == currentSource && p.IsEnabled)
@@ -1023,8 +1063,16 @@ public partial class MainWindow : Window
     void ApplySourceChrome()
     {
         var provider = CurrentProvider;
+        BudgetViewComboBox.Visibility = currentSource == DataSource.OpenCode ? Visibility.Visible : Visibility.Collapsed;
+        UpdateChatGptUsageLink();
         SetPathText(DbPathText, provider.PathText);
         SetHintText(TreeHint, provider.TreeHint);
-        ConfigLink.ToolTip = provider.Config.ConfigPath;
+        ConfigLink.ToolTip = settings.OpenCode.ConfigPath;
     }
+
+    void UpdateChatGptUsageLink() =>
+        ChatGptUsageLinkText.Visibility = currentSource == DataSource.OpenCode
+            && settings.OpenCodeBudgetView == OpenCodeBudgetView.ChatGPT
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 }

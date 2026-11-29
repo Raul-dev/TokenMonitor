@@ -127,7 +127,7 @@ namespace TokenMonitor.Proxy
 
             if (Scheme is "http" or "https")
             {
-                WebProxyObject = new WebProxy(uri)
+                WebProxyObject = new WebProxy(new UriBuilder(Scheme, Host, Port).Uri)
                 {
                     Credentials = Credentials,
                     BypassProxyOnLocal = true,
