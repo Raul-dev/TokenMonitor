@@ -133,11 +133,17 @@ static class SelfTests
                 && Fmt.Money(usage.TotalBudget, "USD") == "$10,00", Fmt.Money(usage.MonthCost, "USD"));
             Check("CNY-символ", Fmt.Money(12.3m, "CNY") == "¥12,30", Fmt.Money(12.3m, "CNY"));
 
-            // Маппинг в шапку: крупно «потрачено / всего было», мелко — остаток.
+            // Маппинг в шапку: крупно «истрачено всего / всего было», мелко — остаток.
             var config = new DeepSeekAccountSettings();
             var model = DeepSeekDataProvider.MapAccount(
                 new DeepSeekAccountSnapshot(usage, DeepSeekAccountError.None, "", usage.FetchedAt, false), config);
             Check("шапка: текст", model.Text == "$0,92 / $10,00", model.Text);
+
+            // Числитель — расход за всё время, а не за месяц: месячный расход на шапку не влияет.
+            var otherMonth = usage with { MonthCost = 0.05m };
+            var otherModel = DeepSeekDataProvider.MapAccount(
+                new DeepSeekAccountSnapshot(otherMonth, DeepSeekAccountError.None, "", otherMonth.FetchedAt, false), config);
+            Check("шапка: крупно — истрачено всего", otherModel.Text == "$0,92 / $10,00", otherModel.Text);
             Check("шапка: деталь", model.Detail == "осталось $9,08 · 372 запр.", model.Detail);
             Check("шапка: severity Normal", model.Severity == BudgetSeverity.Normal, model.Severity.ToString());
             Check("шапка: остаток в tooltip", model.Tooltip?.Contains("осталось: $9,0830245") == true, "нет строки остатка");

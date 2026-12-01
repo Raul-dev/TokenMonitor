@@ -100,7 +100,7 @@ public sealed class DeepSeekDataProvider : IDataProvider
     // ----- аккаунт -------------------------------------------------------------
 
     /// <summary>
-    /// Маппинг снимка аккаунта в шапку: крупно «потрачено / всего было», мелко — остаток.
+    /// Маппинг снимка аккаунта в шапку: крупно «истрачено всего / всего было», мелко — остаток.
     /// Публичный для приёмки (AccountCheck) без запуска окна.
     /// </summary>
     public static BudgetUiModel MapAccount(DeepSeekAccountSnapshot snapshot, DeepSeekAccountSettings config)
@@ -116,8 +116,9 @@ public sealed class DeepSeekDataProvider : IDataProvider
                 ? BudgetSeverity.Warning
                 : BudgetSeverity.Normal;
 
-        // Крупно: «$0,92 / $10,00» — потрачено / всего было.
-        var text = $"{Fmt.Money(usage.MonthCost, usage.Currency)} / {Fmt.Money(total, usage.Currency)}";
+        // Крупно: «$4,56 / $10,00» — истрачено всего / всего было. Числитель — расход
+        // за всё время по данным платформы, чтобы вместе с остатком сходился в знаменатель.
+        var text = $"{Fmt.Money(usage.TotalSpent, usage.Currency)} / {Fmt.Money(total, usage.Currency)}";
 
         var detail = $"осталось {Fmt.Money(remaining, usage.Currency)} · {Spaced(usage.Requests)} запр.";
         if (snapshot.IsStale) detail += " · устарело";
@@ -125,6 +126,7 @@ public sealed class DeepSeekDataProvider : IDataProvider
         var tooltip = new List<string>
         {
             $"аккаунт DeepSeek · {OriginLabel(config)}",
+            $"истрачено всего: {Fmt.MoneyExact(usage.TotalSpent, usage.Currency)} (по данным платформы)",
             $"расход за {MonthLabel(usage.Month)} {usage.Year}: {Fmt.MoneyExact(usage.MonthCost, usage.Currency)}",
             $"баланс: {Fmt.MoneyExact(usage.Balance, usage.Currency)} (оплачено {Fmt.MoneyExact(usage.BalancePaid, usage.Currency)}, бонусы {Fmt.MoneyExact(usage.BalanceBonus, usage.Currency)})",
             $"всего было: {Fmt.MoneyExact(total, usage.Currency)} · осталось: {Fmt.MoneyExact(remaining, usage.Currency)}",
@@ -132,8 +134,6 @@ public sealed class DeepSeekDataProvider : IDataProvider
 
         if (config.TotalBudget > 0)
             tooltip.Add($"«всего было» задано вручную: DeepSeekAccount.TotalBudget = {Fmt.MoneyExact(config.TotalBudget, usage.Currency)}");
-        else if (usage.TotalSpent > usage.MonthCost)
-            tooltip.Add($"израсходовано по данным платформы: {Fmt.MoneyExact(usage.TotalSpent, usage.Currency)}");
 
         tooltip.Add($"запросов за месяц: {Spaced(usage.Requests)}");
         tooltip.Add($"токены: cache hit {Spaced(usage.TokensCacheHit)} · cache miss {Spaced(usage.TokensCacheMiss)} · output {Spaced(usage.TokensOutput)}");

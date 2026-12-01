@@ -42,8 +42,8 @@ public sealed record DeepSeekModelUsage(string Model, decimal Cost, long Tokens,
 /// <summary>
 /// Снимок реального usage аккаунта platform.deepseek.com (TZ §6).
 /// <para>«Всего было» = баланс + расход по данным платформы (или ручной
-/// <see cref="DeepSeekAccountSettings.TotalBudget"/>): 123$ потрачено / 345$ было,
-/// внизу мелко — остаток.</para>
+/// <see cref="DeepSeekAccountSettings.TotalBudget"/>): в шапке 123$ истрачено всего /
+/// 345$ было, внизу мелко — остаток.</para>
 /// </summary>
 public sealed record DeepSeekAccountUsage(
     string Currency,
