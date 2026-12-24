@@ -811,7 +811,7 @@ public partial class MainWindow : Window
 
         // Ссылка рядом с бюджетом относится к источнику бюджета, а не к
         // выбранному источнику истории/сессий.
-        var configPath = settings.OpenCode.ConfigPath;
+        var configPath = CurrentProvider.Config.ConfigPath;
 
         try
         {
@@ -1067,7 +1067,7 @@ public partial class MainWindow : Window
         UpdateChatGptUsageLink();
         SetPathText(DbPathText, provider.PathText);
         SetHintText(TreeHint, provider.TreeHint);
-        ConfigLink.ToolTip = settings.OpenCode.ConfigPath;
+        ConfigLink.ToolTip = provider.Config.ConfigPath;
     }
 
     void UpdateChatGptUsageLink() =>

@@ -37,14 +37,19 @@
    `plugin_manager → install_bundle` с путём `D:\Work\MyGit\TokenMonitor\DeepSeekSetup\plugin`
    (или **Plugins → Add plugin**). Скрипт использует `dsh plugin --profile desktop add`
    и сам регистрирует бандл в `dsh.profile.bundles`; профиль `desktop` управляется
-   Electron, поэтому CLI-запуск профиля запрещён.
+   Electron, поэтому CLI-запуск профиля запрещён. Заодно скрипт проверяет
+   `%USERPROFILE%\.dsh\.env`: если файла нет — создаёт его со стандартными
+   `HTTPS_PROXY`/`HTTP_PROXY` на `http://127.0.0.1:8181`, а если файл уже есть — спрашивает,
+   заменять ли всё его содержимое этими значениями.
 2. Плагин активируется сразу и создаёт `%USERPROFILE%\.dsh\tokens\tokens.db`;
    историю догоняет при старте (`backfillLimit` сессий, по умолчанию 50).
 3. Настройки — строка `token-logger` в `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml`
    (`dbPath`, `capture`, `captureText`, `retentionDays`, …), образец — в
    [`plugin/cordis.patch.yml`](plugin/cordis.patch.yml) и `PLAN.md` §5.2.
-4. В TokenMonitor источник выбирается в списке сверху; «конфиг» ведёт в патч профиля,
-   кнопка обновления перечитывает базу.
+4. В TokenMonitor источник выбирается в списке сверху; синяя ссылка «конфиг» под бюджетом
+   ведёт в файл `%USERPROFILE%\.dsh\.env` (прокси для DSH), кнопка обновления перечитывает
+   базу. Настройки сборщика token-logger меняются в
+   `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml` вручную.
 
 > Плагин устанавливается **ссылкой** на каталог `DeepSeekSetup/plugin`, поэтому этот
 > репозиторий нельзя перемещать/удалять, пока плагин включён. Удаление —
@@ -72,7 +77,9 @@ DSH в TokenMonitor или направить его через внешний �
 прокси (пусто = ходить напрямую); локальный домен LiteLLM оставлен в `BypassList`, чтобы
 запросы бюджета и LiteLLM не уходили через внешний прокси.
 
-2. Создайте/дополните файл `%USERPROFILE%\.dsh\.env`:
+2. Проверьте `%USERPROFILE%\.dsh\.env`. `install.ps1 -DeepSeek` создаёт его автоматически,
+   если файла нет, а для существующего спрашивает разрешение на перезапись (по умолчанию —
+   не перезаписывать). Содержимое файла:
 
 ```ini
 HTTPS_PROXY=http://127.0.0.1:8181

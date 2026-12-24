@@ -165,7 +165,14 @@ public static class SettingsStore
     }
 
     /// <summary>Патч профиля desktop — там живёт config плагина token-logger.</summary>
-    public static string DefaultDeepSeekConfigPath =>
+    public static string DefaultDeepSeekPluginConfigPath =>
+        Path.Combine(DshHome, "profiles", "desktop", "cordis.patch.yml");
+
+    /// <summary>Файл окружения DSH — прокси для DeepSeek Harness.</summary>
+    public static string DefaultDeepSeekConfigPath => Path.Combine(DshHome, ".env");
+
+    /// <summary>Прежний дефолт ConfigPath — до перехода ссылки «конфиг» на .env.</summary>
+    public static string LegacyDefaultDeepSeekConfigPath =>
         Path.Combine(DshHome, "profiles", "desktop", "cordis.patch.yml");
 
     /// <summary>База, которую пишет плагин @local/dsh-token-logger.</summary>
@@ -188,14 +195,16 @@ public static class SettingsStore
             if (settings is not null)
             {
                 var hadAccountSection = HasProperty(json, nameof(AppSettings.DeepSeekAccount));
+                var hadLegacyDeepSeekConfigPath = IsLegacyDeepSeekConfigPath(settings.DeepSeek?.ConfigPath);
 
                 ApplyLegacy(settings, json);
                 Normalize(settings);
                 ApplyRuntime(settings);
 
                 // Новая секция появляется в settings.json сразу, чтобы её можно было
-                // править руками, не угадывая имена полей (TZ §5).
-                if (!hadAccountSection) TrySave(settings);
+                // править руками, не угадывая имена полей (TZ §5). Заодно сохраняем
+                // перенесённый старый дефолт DeepSeek.ConfigPath.
+                if (!hadAccountSection || hadLegacyDeepSeekConfigPath) TrySave(settings);
 
                 return settings;
             }
@@ -254,10 +263,28 @@ public static class SettingsStore
         settings.Claude = EnsureProvider(settings.Claude, "Claude", DefaultClaudeConfigPath);
         settings.Devin = EnsureProvider(settings.Devin, "Devin", DefaultDevinConfigPath);
         settings.DeepSeek = EnsureProvider(settings.DeepSeek, "DeepSeek", DefaultDeepSeekConfigPath);
+        if (IsLegacyDeepSeekConfigPath(settings.DeepSeek.ConfigPath))
+            settings.DeepSeek.ConfigPath = DefaultDeepSeekConfigPath;
         if (string.IsNullOrWhiteSpace(settings.DeepSeek.DbPath))
             settings.DeepSeek.DbPath = DefaultDeepSeekDbPath;
 
         settings.DeepSeekAccount = DeepSeekAccountSettings.Normalize(settings.DeepSeekAccount);
+    }
+
+    static bool IsLegacyDeepSeekConfigPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(path.Trim()),
+                Path.GetFullPath(LegacyDefaultDeepSeekConfigPath),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     static void ApplyRuntime(AppSettings settings) =>

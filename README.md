@@ -252,7 +252,9 @@ tooltip — расход за текущий месяц, баланс (опла�
 
 Чтобы направить трафик DSH через локальный прокси TokenMonitor, отдельный плагин не нужен:
 DSH читает стандартные `HTTPS_PROXY`/`HTTP_PROXY` из `%USERPROFILE%\.dsh\.env` (прокси
-применяется при старте). Пошагово — в [`DeepSeekSetup/README.md`](DeepSeekSetup/README.md#прокси-для-deepseek-harness).
+применяется при старте). `install.ps1 -DeepSeek` создаёт этот файл, если его нет; если
+файл уже есть, скрипт спрашивает, перезаписать ли его стандартными значениями.
+Пошагово — в [`DeepSeekSetup/README.md`](DeepSeekSetup/README.md#прокси-для-deepseek-harness).
 
 Следующий шаг — точный «сегодня» по локальной таймзоне и per-API-key разбивка через
 `usage/export` (P2 в [`DeepSeekSetup/TZ_ACCOUNT_USAGE.md`](DeepSeekSetup/TZ_ACCOUNT_USAGE.md)).
@@ -428,7 +430,7 @@ TokenMonitor не обновляет OAuth-токен: если он истёк,
   },
   "DeepSeek": {
     "Name": "DeepSeek",
-    "ConfigPath": "C:\\Users\\<user>\\.dsh\\profiles\\desktop\\cordis.patch.yml",
+    "ConfigPath": "C:\\Users\\<user>\\.dsh\\.env",
     "IsEnabled": true,
     "DbPath": "C:\\Users\\<user>\\.dsh\\tokens\\tokens.db"
   },
@@ -454,8 +456,10 @@ TokenMonitor не обновляет OAuth-токен: если он истёк,
 - `OpenCode.ConfigPath` — откуда читать ключ, если `LiteLLMApiKey` пуст.
 - `Cursor.StateDbPath` / `Cursor.EventsPath` — пути Cursor; пусто = значения по умолчанию.
 - `Devin.ApiKey` / `Devin.OrgId` — доступ к Devin API v3.
-- `DeepSeek.DbPath` — база плагина `@local/dsh-token-logger`; `DeepSeek.ConfigPath` — патч
-  профиля DSH, где настраивается сборщик (`Links → конфиг`).
+- `DeepSeek.DbPath` — база плагина `@local/dsh-token-logger`; `DeepSeek.ConfigPath` — файл
+  окружения DSH (`%USERPROFILE%\.dsh\.env`, прокси), открывается по ссылке «конфиг» под
+  бюджетом. Настройки сборщика token-logger по-прежнему лежат в
+  `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml`, но ссылка «конфиг» ведёт в `.env`.
 - `DeepSeekAccount` — бюджет в шапке по реальному аккаунту `platform.deepseek.com`:
   `Enabled` (false = прежний локальный подсчёт), `CredentialsPath` (пусто =
   `%DSH_HOME%\.credentials.yaml`), `TokenEnvironmentVariable` (env важнее файла),

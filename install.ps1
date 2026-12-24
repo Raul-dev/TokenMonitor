@@ -301,6 +301,41 @@ $dshPluginPackageJson = Join-Path $dshPluginSource 'package.json'
 $dshPluginVersion = if (Test-Path -LiteralPath $dshPluginPackageJson) { (Get-Content -LiteralPath $dshPluginPackageJson -Raw | ConvertFrom-Json).version } else { $null }
 $dshBundleName = '@local/dsh-token-logger'
 $dshDbPath = Join-Path $dshHome 'tokens\tokens.db'
+$dshEnvPath = Join-Path $dshHome '.env'
+$dshDefaultEnvContent = @(
+    'HTTPS_PROXY=http://127.0.0.1:8181'
+    'HTTP_PROXY=http://127.0.0.1:8181'
+) -join [Environment]::NewLine
+
+function Ensure-DshEnvFile {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    if (-not (Test-Path -LiteralPath $dshEnvPath)) {
+        $parent = Split-Path -Parent $dshEnvPath
+        if (-not (Test-Path -LiteralPath $parent)) {
+            New-Item -ItemType Directory -Path $parent -Force | Out-Null
+        }
+        [IO.File]::WriteAllText($dshEnvPath, $dshDefaultEnvContent, $utf8NoBom)
+        Write-Ok "Создан файл окружения DeepSeek: $dshEnvPath"
+        return
+    }
+
+    $answer = $null
+    try {
+        $answer = Read-Host "Файл $dshEnvPath уже существует. Заменить всё его содержимое стандартными HTTPS_PROXY/HTTP_PROXY=http://127.0.0.1:8181? [y/N]"
+    } catch {
+        Write-Warn "Не удалось запросить подтверждение: $($_.Exception.Message)"
+    }
+
+    $answerText = ([string]$answer).Trim().Trim([char]0xFEFF).Trim()
+    if ($answerText -notmatch '^(y|yes|д|да)$') {
+        Write-Warn "Существующий файл оставлен без изменений: $dshEnvPath"
+        return
+    }
+
+    [IO.File]::WriteAllText($dshEnvPath, $dshDefaultEnvContent, $utf8NoBom)
+    Write-Ok "Перезаписан файл окружения DeepSeek: $dshEnvPath"
+}
 
 function Find-DshCli {
     $candidates = @()
@@ -415,6 +450,7 @@ function Show-DeepSeekTargets {
     Write-Host "  источник: $dshPluginSource"
     Write-Host "  профиль:  $dshProfileDir"
     Write-Host "  база:     $dshDbPath"
+    Write-Host "  .env:     $dshEnvPath"
     Write-Host ''
 }
 
@@ -436,6 +472,7 @@ function Invoke-DeepSeekCheck {
     Write-Host "  ссылка на исходники: $(if ($state.LinkedPath) { $state.LinkedPath } else { '—' })"
     Write-Host "  в dsh.profile.bundles: $(if ($state.InBundles) { 'да' } else { 'нет' })"
     Write-Host "  база токенов: $dshDbPath ($(if ($state.DbExists) { 'есть' } else { 'ещё не создана' }))"
+    Write-Host "  файл окружения: $dshEnvPath ($(if (Test-Path -LiteralPath $dshEnvPath) { 'есть' } else { 'нет' }))"
 
     if (-not $state.Dependency) { $problems += 'плагин не добавлен в зависимости профиля' }
     if ($state.LinkedPath) {
@@ -469,6 +506,8 @@ function Invoke-DeepSeekInstall {
         Write-Err 'Запустите DeepSeek Harness Desktop хотя бы один раз и повторите установку.'
         return 'error'
     }
+
+    Ensure-DshEnvFile
 
     $state = Get-DshState
     if ($state.Dependency -and $state.InBundles -and $state.LinkedPath) {
